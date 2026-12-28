@@ -6,13 +6,17 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-26%2B-35383d?logo=apple&amp;logoColor=white" alt="macOS 26 or later">
   <img src="https://img.shields.io/badge/Swift-6.2%2B-e85535?logo=swift&amp;logoColor=white" alt="Swift 6.2 or later">
+  <a href="https://github.com/Artlands/sibdocks/releases/latest"><img src="https://img.shields.io/github/v/release/Artlands/sibdocks?color=35383d&amp;logo=github&amp;logoColor=white" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-087C60" alt="MIT License"></a>
 </p>
 <p align="center">
   <a href="https://github.com/sponsors/Artlands"><img src="https://img.shields.io/badge/Sponsor-Artlands-bf3978?logo=githubsponsors&amp;logoColor=white" alt="Sponsor Artlands"></a>
   <a href="https://paypal.me/lijie0416"><img src="https://img.shields.io/badge/PayPal-paypal.me%2Flijie0416-00457C?logo=paypal&amp;logoColor=white" alt="Donate via PayPal"></a>
 </p>
 
-![The left display keeps the macOS Dock. The right display has two notes windows and two matching SibDocks tiles.](docs/displays.svg)
+<p align="center">
+  <img src="docs/displays.svg" width="820" alt="The left display keeps the macOS Dock. The right display has two notes windows and two matching SibDocks tiles.">
+</p>
 
 SibDocks adds a strip to each display that doesn’t have the macOS Dock.
 Each strip shows only the windows on that display. Open two documents in
@@ -26,7 +30,7 @@ display it left. A strip appears as soon as that display has a window.
 SibDocks runs on Apple silicon and Intel Macs with **macOS 26 or later**.
 Connect a second display to see an extra strip.
 
-1. [Download SibDocks v0.1.2](https://github.com/Artlands/SibDocks/releases/download/v0.1.2/SibDocks-0.1.2.zip)
+1. [Download SibDocks v0.1.2](https://github.com/Artlands/sibdocks/releases/download/v0.1.2/SibDocks-0.1.2.zip)
    and unzip it. If you’re upgrading, quit the running copy first.
 2. Move **SibDocks.app** to Applications and open it.
 3. Enable **SibDocks** in **System Settings → Privacy & Security → Accessibility**.
@@ -37,27 +41,11 @@ Connect a second display to see an extra strip.
 The [release page](https://github.com/Artlands/sibdocks/releases/latest)
 includes the SHA-256 checksum and release notes.
 
-<details>
-<summary>Build from source with Swift 6.2 or later</summary>
-
-[Download and unzip the source](https://github.com/Artlands/sibdocks/archive/refs/heads/main.zip)
-or clone this repository. In Terminal, open the project directory and run
-these commands.
-
-```sh
-./build.sh
-open SibDocks.app
-```
-
-> **Rebuilding locally?** The default ad-hoc build resets SibDocks’ Accessibility
-> permission. Use `RESET_TCC=0 ./build.sh` to skip the reset. macOS may still
-> ask you to approve the new build.
-
-</details>
-
 ## Using SibDocks
 
-![Two tiles from the same app. The minimized window is dimmed and hovering over the other tile reveals its title, Meeting notes.](docs/window-tiles.svg)
+<p align="center">
+  <img src="docs/window-tiles.svg" width="820" alt="Two tiles from the same app. The minimized window is dimmed and hovering over the other tile reveals its title, Meeting notes.">
+</p>
 
 - **Hover** to read the window title. If magnification is on, nearby tiles grow.
 - **Click a dimmed tile** to restore a minimized window or unhide its app.
@@ -109,5 +97,28 @@ Open the menu bar icon and choose **Support SibDocks** to find both options.
 
 ## Development
 
+<details>
+<summary>Build from source with Swift 6.2 or later</summary>
+
+[Download and unzip the source](https://github.com/Artlands/sibdocks/archive/refs/heads/main.zip)
+or clone this repository. In Terminal, open the project directory and run
+these commands.
+
+```sh
+swift test
+./build.sh
+open SibDocks.app
+```
+
+> **Rebuilding locally?** The default ad-hoc build resets SibDocks’ Accessibility
+> permission. Use `RESET_TCC=0 ./build.sh` to skip the reset. macOS may still
+> ask you to approve the new build.
+
+</details>
+
 See the [developer guide](docs/DEVELOPMENT.md) for window tracking, layout,
 self-tests, icon generation, and release packaging.
+
+## License
+
+[MIT License](LICENSE) · Copyright © 2026 Artlands
