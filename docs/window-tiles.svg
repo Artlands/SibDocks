@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="224" viewBox="0 0 960 224" role="img" aria-labelledby="title description">
+  <title id="title">Identifying a window in SibDocks</title>
+  <desc id="description">Two notes windows appear side by side. The minimized tile is dimmed. Hovering over the other tile magnifies it and reveals the title Meeting notes.</desc>
+  <defs>
+    <linearGradient id="ocean" x2="1" y2=".55">
+      <stop stop-color="#0d414b"/><stop offset="1" stop-color="#156c6e"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#e5fbfa" stop-opacity=".62"/><stop offset="1" stop-color="#bad7dd" stop-opacity=".53"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#edeef2"/>
+    </linearGradient>
+    <g id="note">
+      <rect width="80" height="80" rx="18" y="3" fill="#102e35" opacity=".22"/>
+      <rect width="80" height="80" rx="18" fill="url(#paper)"/>
+      <path d="M0 25V18Q0 0 18 0H62Q80 0 80 18V25Z" fill="#ffc036"/>
+      <path d="M12 39h56M12 53h56M12 67h56" stroke="#b5bec8" stroke-width="3"/>
+    </g>
+  </defs>
+  <rect width="960" height="224" rx="24" fill="url(#ocean)"/>
+  <path d="M0 32Q165 181 450 119T960 24V200Q960 224 936 224H24Q0 224 0 200Z" fill="#073541" opacity=".34"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" text-anchor="middle">
+    <g transform="translate(353 97)">
+      <rect width="254" height="101" rx="28" fill="url(#glass)" stroke="#dcfffe" stroke-opacity=".8" stroke-width="2"/>
+      <use xlink:href="#note" transform="translate(24 7) scale(.9)" opacity=".45"/>
+      <use xlink:href="#note" transform="translate(127 -26) scale(1.35)"/>
+      <g fill="#294550"><circle cx="60" cy="90" r="4" opacity=".45"/><circle cx="181" cy="90" r="4"/></g>
+    </g>
+    <rect x="432" y="14" width="204" height="42" rx="21" fill="#f1f6f7"/>
+    <path d="M522 55H546L534 65Z" fill="#f1f6f7"/>
+    <text x="534" y="42" font-size="21" fill="#182730">Meeting notes</text>
+    <path d="M551 136l2 43 11-10 9 19 8-4-10-18 15-2Z" stroke="white" stroke-width="3" stroke-linejoin="round" fill="#172027"/>
+    <g fill="white" font-size="26" font-weight="bold">
+      <text x="154" y="143">Minimized</text>
+      <text x="805" y="143">Hovered</text>
+    </g>
+    <path d="M241 135H379M597 135H729" stroke="#f3fffe" stroke-width="2"/>
+    <g fill="white"><circle cx="379" cy="135" r="5"/><circle cx="597" cy="135" r="5"/></g>
+  </g>
+</svg>

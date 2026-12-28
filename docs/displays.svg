@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1120" height="446" viewBox="0 0 1120 446" role="img" aria-labelledby="title desc">
+  <title id="title">Two displays, each with a Dock</title>
+  <desc id="desc">The macOS Dock shows apps on the left display. The right display has two document windows and a SibDocks strip with one matching tile for each window.</desc>
+  <defs>
+    <linearGradient id="day" x2="0" y2="1">
+      <stop stop-color="#ff9966"/><stop offset=".56" stop-color="#ffe7ac"/><stop offset="1" stop-color="#ffb27d"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".25" y2="1">
+      <stop stop-color="#157d89"/><stop offset=".55" stop-color="#85dbcb"/><stop offset="1" stop-color="#e7f6bc"/>
+    </linearGradient>
+    <linearGradient id="stand" x2="0" y2="1">
+      <stop stop-color="#81878e"/><stop offset=".78" stop-color="#d2d6d9"/><stop offset="1" stop-color="#b8bec3"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#eeeef1"/>
+    </linearGradient>
+    <clipPath id="bounds"><rect width="486" height="277" rx="10"/></clipPath>
+    <g id="monitor">
+      <path fill="url(#stand)" d="M201 285h84l6 47H195z"/>
+      <rect x="164" y="330" width="158" height="6" rx="3" fill="#a4aab0"/>
+      <rect x="-10" y="-10" width="506" height="297" rx="19" fill="#141519" stroke="#424447" stroke-width="2"/>
+    </g>
+    <g id="menubar" fill="#182631">
+      <path fill="white" opacity=".45" d="M0 0h486v16H0z"/>
+      <circle cx="12" cy="8" r="3.5"/>
+      <path d="M24 8h24m12 0h14m12 0h18m314 0h6m10 0h7m12 0h19" stroke="#182631" stroke-width="3" stroke-linecap="round" opacity=".75"/>
+      <path d="M396 6h6m-2 4h6" stroke="#182631" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="406" cy="6" r="1.3"/><circle cx="396" cy="10" r="1.3"/>
+    </g>
+    <g id="lights">
+      <circle cx="13" cy="12" r="3.2" fill="#ff6159"/><circle cx="24" cy="12" r="3.2" fill="#ffbd44"/><circle cx="35" cy="12" r="3.2" fill="#26c940"/>
+    </g>
+    <g id="notes">
+      <rect width="28" height="28" rx="7" fill="url(#paper)"/>
+      <path d="M0 9V7Q0 0 7 0H21Q28 0 28 7V9Z" fill="#ffbf30"/>
+      <path d="M4 14h20M4 19h20M4 24h20" stroke="#acb4be" stroke-width="1.3"/>
+    </g>
+    <g id="document">
+      <rect y="7" width="228" height="139" rx="10" fill="#07383d" opacity=".22"/>
+      <rect width="228" height="139" rx="10" fill="#fff"/>
+      <path d="M0 24V10Q0 0 10 0H218Q228 0 228 10V24Z" fill="#f4f4f5"/>
+      <use xlink:href="#lights"/>
+      <path d="M20 72h174M20 86h140M20 100h163M20 114h93" stroke="#d4d9dc" stroke-width="5" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="1120" height="446" rx="28" fill="#f2f3f4"/>
+  <g transform="translate(46 42)">
+    <use xlink:href="#monitor"/>
+    <g clip-path="url(#bounds)">
+      <rect width="486" height="277" fill="url(#day)"/>
+      <circle cx="403" cy="78" r="39" fill="#fff3c9"/>
+      <path d="M0 116Q92 45 234 153T486 100V277H0Z" fill="#ed8257"/>
+      <path d="M0 200C178 245 249 123 486 141V277H0Z" fill="#c24e43"/>
+      <path d="M0 170C194 158 258 290 486 190V277H0Z" fill="#833441"/>
+      <use xlink:href="#menubar"/>
+      <g transform="translate(67 41)">
+        <rect y="8" width="303" height="166" rx="10" fill="#672d31" opacity=".22"/>
+        <rect width="303" height="166" rx="10" fill="#fff"/>
+        <use xlink:href="#lights"/>
+        <rect x="81" y="5" width="147" height="14" rx="5" fill="#e6e8ec"/>
+        <rect x="13" y="28" width="277" height="96" rx="4" fill="#c1e7e7"/>
+        <circle cx="223" cy="58" r="20" fill="#fffad6"/>
+        <path d="M13 109 82 60 182 124H13Z" fill="#5ea99c"/>
+        <path d="m97 124 77-68 73 68Z" fill="#287477"/>
+        <path d="M13 124Q104 76 191 111L290 78V124Z" fill="#154452"/>
+        <path d="M17 138H102" stroke="#3c4249" stroke-width="6" stroke-linecap="round"/>
+        <path d="M17 151H198" stroke="#d4d9dc" stroke-width="4" stroke-linecap="round"/>
+      </g>
+      <g transform="translate(111 225)">
+        <rect width="264" height="46" rx="14" fill="#fff" fill-opacity=".55" stroke="#fff" stroke-opacity=".8"/>
+        <g transform="translate(10 6)">
+          <rect width="28" height="28" rx="7" fill="#f9fafc"/>
+          <path d="M3 8Q3 6 5 6H12L15 9H25V22H3Z" fill="#2999e9"/>
+          <path d="M3 12H25V22H3Z" fill="#72d3ff"/>
+        </g>
+        <g transform="translate(46 6)">
+          <rect width="28" height="28" rx="7" fill="#fff"/>
+          <circle cx="14" cy="14" r="12" fill="#2997f0"/>
+          <path d="M23 5 16 16 12 12Z" fill="#ff514b"/><path d="M5 23 16 16 12 12Z" fill="#fff"/>
+        </g>
+        <use xlink:href="#notes" x="82" y="6"/>
+        <g transform="translate(118 6)">
+          <rect width="28" height="28" rx="7" fill="#28292c"/>
+          <path d="m6 8 6 6-6 6m8-1h8" stroke="#fff" stroke-width="2" fill="none"/>
+        </g>
+        <g transform="translate(154 6)">
+          <rect width="28" height="28" rx="7" fill="#32bf78"/>
+          <path d="M5 14a9 8 0 1 1 7 8L6 24 8 20Q5 18 5 14" fill="white"/>
+        </g>
+        <g transform="translate(190 6)">
+          <rect width="28" height="28" rx="7" fill="#ff4666"/>
+          <path d="M11 20V9l10-2v11" fill="none" stroke="white" stroke-width="2.5"/>
+          <g fill="white"><circle cx="9" cy="20" r="3"/><circle cx="19" cy="18" r="3"/></g>
+        </g>
+        <path d="M226 7v31" stroke="#352937" opacity=".4"/>
+        <path d="M234 10h21l-3 23h-15Z" fill="#f3f3f6"/><ellipse cx="244.5" cy="10" rx="10.5" ry="3" fill="#b3b5ba"/>
+        <g fill="#4a313c"><circle cx="24" cy="40" r="2"/><circle cx="60" cy="40" r="2"/><circle cx="96" cy="40" r="2"/></g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(588 42)">
+    <use xlink:href="#monitor"/>
+    <g clip-path="url(#bounds)">
+      <rect width="486" height="277" fill="url(#sea)"/>
+      <path d="M0 95Q90 160 177 158T486 95V277H0Z" fill="#429f9e"/>
+      <path d="M0 193Q75 142 219 197T486 143V277H0Z" fill="#137779"/>
+      <path d="M0 215Q165 283 298 217T486 202V277H0Z" fill="#0e4859"/>
+      <use xlink:href="#menubar"/>
+      <g font-family="Helvetica Neue,Arial,sans-serif" font-size="17" font-weight="bold" fill="#292d34">
+        <g transform="translate(47 39)"><use xlink:href="#document"/><text x="18" y="55">Project plan</text></g>
+        <g transform="translate(211 71)"><use xlink:href="#document"/><text x="18" y="55">Meeting notes</text></g>
+      </g>
+      <g transform="translate(201 225)">
+        <rect width="84" height="46" rx="14" fill="#fff" fill-opacity=".56" stroke="#fff" stroke-opacity=".8"/>
+        <use xlink:href="#notes" x="10" y="6"/><use xlink:href="#notes" x="46" y="6"/>
+        <g fill="#1a3942"><circle cx="24" cy="40" r="2"/><circle cx="60" cy="40" r="2"/></g>
+      </g>
+    </g>
+  </g>
+  <g font-family="Helvetica Neue,Arial,sans-serif" font-size="24" text-anchor="middle" font-weight="bold" fill="#25282d">
+    <text x="289" y="418">macOS Dock</text>
+    <text x="831" y="418">SibDocks</text>
+  </g>
+</svg>
