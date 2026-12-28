@@ -30,5 +30,6 @@ details from screenshots and self-test output before posting.
 
 ## Support development
 
-You can [sponsor Artlands on GitHub](https://github.com/sponsors/Artlands).
-Sponsorship is optional. Everyone is welcome to ask questions and report bugs.
+You can [sponsor Artlands on GitHub](https://github.com/sponsors/Artlands)
+or [donate via PayPal](https://paypal.me/lijie0416).
+Donations are optional. Everyone is welcome to ask questions and report bugs.

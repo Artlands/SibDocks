@@ -1054,6 +1054,21 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
         launchAtLoginItem = launchAtLogin
         updateLaunchAtLoginMenuItem()
         menu.addItem(.separator())
+
+        let support = NSMenu(title: "Support SibDocks")
+        for (title, link) in [
+            ("Sponsor on GitHub", "https://github.com/sponsors/Artlands"),
+            ("Donate via PayPal", "https://paypal.me/lijie0416")
+        ] {
+            let option = support.addItem(withTitle: title, action: #selector(openSupportLink(_:)),
+                                         keyEquivalent: "")
+            option.target = self
+            option.representedObject = URL(string: link)
+        }
+        let supportItem = menu.addItem(withTitle: support.title, action: nil, keyEquivalent: "")
+        supportItem.submenu = support
+        menu.addItem(.separator())
+
         let quit = menu.addItem(withTitle: "Quit SibDocks",
                                 action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
@@ -1120,6 +1135,11 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             : "Accessibility Access Required…"
         accessibilityItem?.isEnabled = !trusted
         updateLaunchAtLoginMenuItem()
+    }
+
+    @objc private func openSupportLink(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @objc private func openAccessibilitySettings(_ sender: NSMenuItem) {

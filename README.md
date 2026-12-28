@@ -6,7 +6,10 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-26%2B-35383d?logo=apple&amp;logoColor=white" alt="macOS 26 or later">
   <img src="https://img.shields.io/badge/Swift-6.2%2B-e85535?logo=swift&amp;logoColor=white" alt="Swift 6.2 or later">
+</p>
+<p align="center">
   <a href="https://github.com/sponsors/Artlands"><img src="https://img.shields.io/badge/Sponsor-Artlands-bf3978?logo=githubsponsors&amp;logoColor=white" alt="Sponsor Artlands"></a>
+  <a href="https://paypal.me/lijie0416"><img src="https://img.shields.io/badge/PayPal-paypal.me%2Flijie0416-00457C?logo=paypal&amp;logoColor=white" alt="Donate via PayPal"></a>
 </p>
 
 ![The left display keeps the macOS Dock. The right display has two notes windows and two matching SibDocks tiles.](docs/displays.svg)
@@ -83,9 +86,14 @@ An auto-hidden strip overlays windows when you move the pointer to the edge.
 
 ## Support
 
-[Get help](.github/SUPPORT.md) · [Report a bug or suggest a feature](https://github.com/Artlands/sibdocks/issues/new) · [Sponsor Artlands](https://github.com/sponsors/Artlands)
+[Get help](.github/SUPPORT.md) · [Report a bug or suggest a feature](https://github.com/Artlands/sibdocks/issues/new)
 
-Sponsorship helps fund development and testing across macOS versions and display setups.
+If SibDocks helps you work across displays, you can support development and
+testing through [GitHub Sponsors](https://github.com/sponsors/Artlands) or
+[PayPal](https://paypal.me/lijie0416).
+
+In builds from the latest source, open the menu bar icon and choose
+**Support SibDocks** to find both options.
 
 ## Development
 
