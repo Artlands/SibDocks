@@ -15,6 +15,15 @@ The display currently hosting the system Dock continues to use it. If the
 system Dock visits another display, SibDocks takes over the display it left,
 preventing two docks from being stacked on the same edge.
 
+## Support
+
+If SibDocks is useful to you, [sponsor Artlands on GitHub](https://github.com/sponsors/Artlands)
+to help fund development and testing across macOS versions and display setups.
+
+Need help? See the [troubleshooting guide](.github/SUPPORT.md) or
+[open an issue](https://github.com/Artlands/sibdocks/issues/new) to report a bug
+or suggest a feature.
+
 ## Requirements
 
 - macOS 26 or later, for the Liquid Glass material (developed on macOS 27)
