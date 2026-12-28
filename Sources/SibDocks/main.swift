@@ -990,6 +990,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
     private var statusItem: NSStatusItem?  // also the only way to quit an LSUIElement app
     private var accessibilityItem: NSMenuItem?
     private var launchAtLoginItem: NSMenuItem?
+    private let updates = UpdateController()
     private var hoverMonitor: Any?
     private var localHoverMonitor: Any?
     private var observers: [pid_t: AXObserver] = [:]
@@ -1019,6 +1020,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             NSLog("SibDocks: waiting for Accessibility approval...")
         }
         start()
+        updates.start()
     }
 
     private func installStatusItem() {
@@ -1053,6 +1055,9 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
         menu.addItem(launchAtLogin)
         launchAtLoginItem = launchAtLogin
         updateLaunchAtLoginMenuItem()
+        menu.addItem(.separator())
+
+        updates.addItems(to: menu)
         menu.addItem(.separator())
 
         let support = NSMenu(title: "Support SibDocks")
@@ -1225,6 +1230,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
     }
 
     func applicationWillTerminate(_: Notification) {
+        updates.stop()
         if let hoverMonitor {
             NSEvent.removeMonitor(hoverMonitor)
         }

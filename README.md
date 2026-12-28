@@ -26,7 +26,7 @@ display it left. A strip appears as soon as that display has a window.
 SibDocks runs on Apple silicon and Intel Macs with **macOS 26 or later**.
 Connect a second display to see an extra strip.
 
-1. [Download SibDocks v0.1.1](https://github.com/Artlands/sibdocks/releases/download/v0.1.1/SibDocks-0.1.1.zip)
+1. [Download SibDocks v0.1.2](https://github.com/Artlands/SibDocks/releases/download/v0.1.2/SibDocks-0.1.2.zip)
    and unzip it. If you’re upgrading, quit the running copy first.
 2. Move **SibDocks.app** to Applications and open it.
 3. Enable **SibDocks** in **System Settings → Privacy & Security → Accessibility**.
@@ -65,6 +65,19 @@ open SibDocks.app
 - **Open the menu bar icon** to start SibDocks at login or quit. If the icon
   is hidden, reopen `SibDocks.app` in Finder to show the menu at the pointer.
 
+### Updates
+
+Starting with v0.1.2, SibDocks checks GitHub daily for a new stable release.
+Choose **Update and Restart** to download, verify, and install it. You can
+also read the release notes, ask for a reminder, or skip that version.
+
+Use **Check for Updates…** in the menu bar to check at any time, including
+for a version you skipped. Turn off **Automatically Check for Updates** to
+check only when you choose.
+
+If you’re using v0.1.1 or earlier, follow the [setup steps](#get-started) to
+install v0.1.2 manually. Future updates will appear in the app.
+
 ### Appearance and window placement
 
 Change **System Settings → Desktop & Dock** to adjust size, magnification,
@@ -92,8 +105,7 @@ If SibDocks helps you work across displays, you can support development and
 testing through [GitHub Sponsors](https://github.com/sponsors/Artlands) or
 [PayPal](https://paypal.me/lijie0416).
 
-In builds from the latest source, open the menu bar icon and choose
-**Support SibDocks** to find both options.
+Open the menu bar icon and choose **Support SibDocks** to find both options.
 
 ## Development
 

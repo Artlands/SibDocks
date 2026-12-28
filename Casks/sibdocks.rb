@@ -1,6 +1,6 @@
 cask "sibdocks" do
-  version "0.1.1"
-  sha256 "564fc12ec00bc2a3ed6dd0f00409868e8d9a11a2d0d8974b7acd84bad2acd037"
+  version "0.1.2"
+  sha256 "8afa56ed8600ef2e18b380a00906ec6e5a835480d7d5790a4f396d73a122e7c9"
 
   url "https://github.com/Artlands/sibdocks/releases/download/v#{version}/SibDocks-#{version}.zip"
   name "SibDocks"

@@ -4,5 +4,8 @@ import PackageDescription
 let package = Package(
     name: "SibDocks",
     platforms: [.macOS(.v26)],
-    targets: [.executableTarget(name: "SibDocks", path: "Sources/SibDocks")]
+    targets: [
+        .executableTarget(name: "SibDocks", path: "Sources/SibDocks"),
+        .testTarget(name: "SibDocksTests", dependencies: ["SibDocks"])
+    ]
 )

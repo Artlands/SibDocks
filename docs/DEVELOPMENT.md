@@ -3,7 +3,7 @@
 [Back to SibDocks](../README.md) · [Self-tests](#self-tests) · [Packaging](#packaging)
 
 The [Swift package](../Package.swift) targets macOS 26 or later. The application
-code lives in [main.swift](../Sources/SibDocks/main.swift). The default bundle
+starts in [main.swift](../Sources/SibDocks/main.swift). The default bundle
 identifier is `com.artlands.sibdocks`.
 
 ## Window tracking
@@ -61,6 +61,11 @@ You can review it in System Settings under General → Login Items.
 To stop the app from a terminal, run `pkill -x SibDocks`.
 
 ## Self-tests
+
+Run `swift test` for offline updater tests. To also check the latest public
+GitHub release, run `SIBDOCKS_TEST_RELEASE=1 swift test`. This downloads the
+archive, verifies it, and tests an app replacement in a temporary directory.
+It leaves your running copy alone and never launches the downloaded app.
 
 Run the debug checks from the repository root with an active WindowServer session.
 
@@ -126,6 +131,14 @@ ad-hoc signature is for local development. For public distribution, set
 `NOTARY_PROFILE` to an `xcrun notarytool` keychain profile.
 
 ### GitHub releases and Homebrew
+
+[Updates.swift](../Sources/SibDocks/Updates.swift) checks GitHub’s latest
+stable release. Publish a `vMAJOR.MINOR.PATCH` tag with the matching
+`SibDocks-MAJOR.MINOR.PATCH.zip` asset and bundle version. The updater reads
+the ZIP’s SHA-256 digest from GitHub. [UpdateInstaller.swift](../Sources/SibDocks/UpdateInstaller.swift)
+also requires a notarized Developer ID build from team `R6DJVP8SHF` with
+bundle identifier `com.artlands.sibdocks`. Include both Apple silicon and
+Intel executables in the app for updates on both architectures.
 
 Pushing a tag matching `vMAJOR.MINOR.PATCH` starts the
 [release workflow](../.github/workflows/release.yml). Configure these
