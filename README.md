@@ -1,3 +1,5 @@
+<img src="Assets/SibDocks.png" width="112" align="right" alt="Two white bars with dots at opposite ends on graphite">
+
 # SibDocks
 
 A dock for every display that is not currently hosting the system Dock. Each
@@ -65,15 +67,17 @@ macOS does not expose application windows to SibDocks without Accessibility.
 The menu-bar item also includes a shortcut to the Accessibility pane if the
 permission prompt was dismissed.
 
-**Every rebuild costs you that grant.** Ad-hoc signing ties the Accessibility
-permission to the binary's cdhash, so a rebuilt binary is a different binary as
-far as TCC is concerned, and it gets denied with no prompt. `build.sh` runs
-`tccutil reset Accessibility com.artlands.sibdocks` to clear the stale entry, so the
-next launch asks again rather than quitting silently. Sign with a stable
-self-signed certificate instead if the re-approval gets tiresome.
-It runs as an `LSUIElement` agent: no Dock icon, no app menu. Quitting is
-through the menu bar icon → **Quit SibDocks**, and the same menu includes a
-checkable **Start SibDocks at Login** option. This uses macOS's native Login
+**Ad-hoc builds can require re-approval.** The Accessibility grant depends on
+the ad-hoc binary's code signature. By default, `build.sh` resets the grant
+after an ad-hoc build so the next launch can request access again. Builds with
+a signing identity and release packaging skip the reset by default. Set
+`RESET_TCC=0` to skip it for a local ad-hoc build too.
+
+SibDocks runs as a menu bar app. To quit, click its menu bar icon and choose
+**Quit SibDocks**. If the icon is hidden, open the running copy of
+`SibDocks.app` again in Finder to show the same menu at the pointer.
+
+The **Start SibDocks at Login** option uses macOS's native Login
 Items registration, so the setting can also be reviewed in System Settings →
 General → Login Items. From a terminal, it can also be stopped with:
 
@@ -85,10 +89,13 @@ The login-item setting is independent of Accessibility permission. SibDocks
 still needs Accessibility enabled under System Settings → Privacy & Security
 → Accessibility before it can enumerate and control application windows.
 
-SibDocks uses the native `dock.rectangle` symbol for its application and menu
-bar icon. The bundle icon is rendered directly from that same SF Symbol during
-each build, so it stays visually identical rather than relying on a separate
-piece of artwork.
+The SibDocks icon pairs each Dock with a single dot.
+The menu bar uses the same symbol as a template that adapts to light and dark
+backgrounds. The 16 and 32 pixel icons are drawn separately to preserve
+the gaps between shapes. To change the design, update `Assets/SibDocks.png`
+(square, at least 1024 pixels wide), `drawSmallIcon` in `Scripts/render_app_icon.swift`,
+and `menuIcon` in `Sources/SibDocks/main.swift`. Run `swift Scripts/render_app_icon.swift`
+to rebuild the icon package.
 
 ## Minimized windows
 
@@ -132,7 +139,7 @@ every tick, so a change shows up within a second:
 | Setting | Key | Effect |
 | --- | --- | --- |
 | Size | `tilesize` | Icon size, and every derived measurement below |
-| Magnification | `magnification`, `largesize` | Hover magnification with the same falloff curve |
+| Magnification | `magnification`, `largesize` | Hover magnification with a falloff calibrated against the system Dock |
 | Position on screen | `orientation` | Strip sits along the bottom, left, or right edge |
 | Automatically hide | `autohide`, `autohide-delay` | Reveals when the pointer reaches the configured edge |
 | Open-app indicators | `show-process-indicators` | Small status dot on each window tile |
@@ -148,10 +155,11 @@ Accessibility connection, including resizing windows that are larger than
 the available space. Auto-hidden strips keep the system Dock's overlay
 behavior and do not reserve a permanent strip.
 
-Padding, gaps, and corner radius are ratios of `tilesize`, calibrated against
-the stock Dock. At `tilesize 42`, SibDocks uses an 8pt pad, a 6pt indicator
-lane, a 64pt glass depth, and a 4pt edge margin. They are grouped in
-`DockStyle` if a future macOS restyles the Dock and they need re-tuning.
+At `tilesize 42`, the icons sit 44 points apart on a 56-point glass strip
+with a 5-point screen margin and 16-point corners. Turning off the indicator
+dots leaves the icons and glass in place. During magnification the glass
+extends to fit the row while keeping its resting depth. A hover label shows
+the window title and shortens long titles in the middle.
 
 ## How it works
 
@@ -170,7 +178,7 @@ lane, a 64pt glass depth, and a 4pt edge margin. They are grouped in
    screen's windows as app icons on a glass strip along the configured edge.
    Displays with no windows keep no panel, so the strip appears when the first
    window arrives.
-5. A global mouse monitor drives magnification. Fixed docks reserve their
+5. Local and global mouse monitors drive magnification. Fixed docks reserve their
    resting edge footprint from application windows through Accessibility, and
    each visible panel keeps its narrow clickable strip; auto-hidden panels
    overlay content only while revealed.
@@ -212,7 +220,7 @@ footprint is reserved on every edge, and live windows resolve to real screens;
 it then prints the screen → window mapping:
 
 ```
-layout ok (bottom/left/right, magnified + resting)
+layout and auto-hide ok (bottom/left/right, magnified + resting + crowded)
 reservation geometry ok (bottom/left/right)
 accessibility trusted: true
 [DELL U2720Q] sibdocks
@@ -225,8 +233,9 @@ real Dock on: DELL P2725QE
 5 windows, 0 unmatched, 2 screen(s)
 ```
 
-Run it from `SibDocks.app`, not from `.build`: enumeration is
-Accessibility-only, so an untrusted binary reports zero windows.
+The debug build runs the layout assertions even without Accessibility access.
+An untrusted binary reports zero live windows. To inspect the mapping using an
+approved app bundle, run `./SibDocks.app/Contents/MacOS/SibDocks --selftest`.
 
 `--dump` prints every app's raw AX window list with subrole, minimized state,
 frame, and minimize-button presence. That is how the window filter was settled:
@@ -240,10 +249,16 @@ the way in.
 
 Run either with `--selftest`, for example `--selftest --dump`.
 
+To inspect the menu bar icon, quit any running copy and run
+`./SibDocks.app/Contents/MacOS/SibDocks --selftest --menu-icon > /tmp/sibdocks-button.png`.
+This briefly installs the status item and captures just its AppKit button,
+without requesting Accessibility or enumerating windows.
+
 The layout check asserts that magnified tiles never overlap, that the tile
 under the cursor is the largest one, that nothing grows past `largesize`, and
 that tiles sit at exactly `tilesize` when the cursor is away, for all three
-orientations.
+orientations. It also checks the pointer path from the display edge to a
+revealed strip and fits 64 tiles on a simulated display with a negative origin.
 
 If a window shows as `[unmatched]`, the coordinate conversion is wrong for
 that display arrangement. Run this before filing anything.
@@ -263,9 +278,10 @@ that display arrangement. Run this before filing anything.
   auto-hide, minimize effect, and the indicator preference are mirrored. The
   recents section and the Dock's exact animation, spacing, and indicator
   geometry are not exposed to third-party apps.
-- **Magnification is an approximation.** Each tile is scaled from its resting
-  centre and the magnified widths are then laid out cumulatively. The real Dock
-  solves position and width together. Close, not identical.
+- **Magnification is an approximation.** SibDocks uses the pointer's distance
+  from each resting icon to scale nearby tiles. It keeps the hovered tile
+  under the pointer where space permits. The system Dock's exact curve and
+  animation timing can differ.
 - **Auto-hide detection.** When the system Dock is hidden, its on-screen window
   is unavailable, so SibDocks retains the last known Dock host (or falls back
   to the main display) until the Dock reappears.
@@ -279,7 +295,8 @@ that display arrangement. Run this before filing anything.
 ```
 Package.swift            SwiftPM manifest
 Sources/SibDocks/main.swift      everything
-Assets/AppIcon.icns              native dock.rectangle bundle icon
-Scripts/render_menu_icon.swift   regenerates the icon during builds
+Assets/SibDocks.png              source artwork for the app icon
+Assets/AppIcon.icns              macOS app icon
+Scripts/render_app_icon.swift    packages standard and Retina sizes during builds
 build.sh                         assembles and signs SibDocks.app
 ```

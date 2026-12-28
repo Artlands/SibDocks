@@ -8,12 +8,12 @@ import ServiceManagement
 /// window lives, so clicks act on the window directly with no matching step.
 /// Accessibility is also the only API that distinguishes a minimized window
 /// from one sitting on another Space -- CGWindowList reports both as offscreen.
-struct WinInfo {
+struct WinInfo: Equatable {
     /// AXUIElement identity is stable for the lifetime of a window.  A title
     /// is not: documents can be renamed, and several windows can share one.
     let id: WindowID
-    let element: AXUIElement
-    let pid: pid_t
+    var element: AXUIElement { id.element }
+    var pid: pid_t { id.pid }
     let title: String
     let frame: CGRect  // CoreGraphics global coords: origin top-left of primary screen, y down
     /// The last display on which the window was actually visible. A minimized
@@ -21,22 +21,31 @@ struct WinInfo {
     let displayID: CGDirectDisplayID?
     /// Minimized, or its app is hidden. Not visible on any screen right now.
     let stowed: Bool
+    let hasLiveFrame: Bool
+
+    // Live clicks query AX for the current frame. Only a stowed tile uses
+    // the cached geometry to restore its window.
+    func matchesTile(_ other: WinInfo) -> Bool {
+        id == other.id && title == other.title && stowed == other.stowed
+            && (!stowed || (frame == other.frame && displayID == other.displayID))
+    }
 }
 
 struct WindowID: Hashable {
     let pid: pid_t
-    let axHash: CFHashCode
-}
+    let element: AXUIElement
 
-extension WinInfo: Equatable {
-    static func == (a: WinInfo, b: WinInfo) -> Bool {
-        a.id == b.id && a.frame == b.frame && a.displayID == b.displayID
-            && a.stowed == b.stowed && a.title == b.title
+    static func == (a: WindowID, b: WindowID) -> Bool {
+        a.pid == b.pid && CFEqual(a.element, b.element)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(pid)
+        hasher.combine(CFHash(element))
     }
 }
 
 struct WindowLocation {
-    let element: AXUIElement
     var frame: CGRect
     var displayID: CGDirectDisplayID?
     var order: Int
@@ -49,11 +58,14 @@ func axValue(_ el: AXUIElement, _ key: String) -> CFTypeRef? {
 }
 
 func axFrame(_ el: AXUIElement) -> CGRect? {
-    guard let pv = axValue(el, kAXPositionAttribute), let sv = axValue(el, kAXSizeAttribute)
+    guard let pv = axValue(el, kAXPositionAttribute), CFGetTypeID(pv) == AXValueGetTypeID(),
+          let sv = axValue(el, kAXSizeAttribute), CFGetTypeID(sv) == AXValueGetTypeID()
     else { return nil }
     var p = CGPoint.zero, s = CGSize.zero
-    AXValueGetValue(pv as! AXValue, .cgPoint, &p)
-    AXValueGetValue(sv as! AXValue, .cgSize, &s)
+    guard AXValueGetValue(pv as! AXValue, .cgPoint, &p),
+          AXValueGetValue(sv as! AXValue, .cgSize, &s),
+          p.x.isFinite, p.y.isFinite, s.width.isFinite, s.height.isFinite,
+          s.width > 0, s.height > 0 else { return nil }
     return CGRect(origin: p, size: s)
 }
 
@@ -92,7 +104,7 @@ func cgFrame(of screen: NSScreen) -> CGRect {
 /// window is already there.
 @MainActor func move(_ element: AXUIElement, frame knownFrame: CGRect? = nil,
                      from sourceScreen: NSScreen? = nil, onto screen: NSScreen) {
-    guard let frame = axFrame(element) ?? knownFrame else { return }
+    guard let frame = knownFrame ?? axFrame(element) else { return }
     let fromScreen = sourceScreen ?? screenContaining(frame)
     guard fromScreen?.displayID != screen.displayID else { return }
     let to = cgFrame(of: screen)
@@ -116,6 +128,7 @@ func cgFrame(of screen: NSScreen) -> CGRect {
         guard let windows = axValue(axApp, kAXWindowsAttribute) as? [AXUIElement] else { continue }
 
         for w in windows {
+            AXUIElementSetMessagingTimeout(w, 0.25)
             // Outlook and Calendar report their main window as AXDialog, so
             // filtering on AXStandardWindow alone drops real windows. Having a
             // minimize button is the honest test of "a window this dock should
@@ -126,40 +139,26 @@ func cgFrame(of screen: NSScreen) -> CGRect {
             else { continue }
             let minimized = axValue(w, kAXMinimizedAttribute) as? Bool ?? false
             let hidden = app.isHidden
-            let id = WindowID(pid: app.processIdentifier, axHash: CFHash(w))
+            let id = WindowID(pid: app.processIdentifier, element: w)
             let old = locations[id]
             let reportedFrame = axFrame(w)
-            guard let visibleFrame = reportedFrame ?? old?.frame else { continue }
-            locations[id]?.lastSeen = now
-            let currentDisplay = reportedFrame.flatMap { screenContaining($0)?.displayID }
             // Some apps expose the minimized frame at the Dock's location and
             // others expose the old frame. Never let that transient value move
             // a stowed tile to the wrong display.
-            let displayID = (minimized || hidden) ? (old?.displayID ?? currentDisplay) : currentDisplay
-            if !minimized && !hidden {
-                if old == nil {
-                    locations[id] = WindowLocation(element: w, frame: visibleFrame,
-                                                   displayID: currentDisplay, order: nextOrder,
-                                                   lastSeen: now)
-                    nextOrder += 1
-                } else {
-                    locations[id]?.frame = visibleFrame
-                    locations[id]?.displayID = currentDisplay
-                }
-            } else if old == nil {
-                locations[id] = WindowLocation(element: w, frame: visibleFrame,
-                                               displayID: displayID, order: nextOrder,
-                                               lastSeen: now)
-                nextOrder += 1
-            }
+            let stowed = minimized || hidden
+            let useCache = stowed || reportedFrame == nil
+            guard let frame = (useCache ? old?.frame : nil) ?? reportedFrame else { continue }
+            let displayID = (useCache ? old?.displayID : nil) ?? screenContaining(frame)?.displayID
+            locations[id] = WindowLocation(frame: frame, displayID: displayID,
+                                           order: old?.order ?? nextOrder, lastSeen: now)
+            if old == nil { nextOrder += 1 }
             out.append(WinInfo(
                 id: id,
-                element: w,
-                pid: app.processIdentifier,
                 title: axValue(w, kAXTitleAttribute) as? String ?? app.localizedName ?? "",
-                frame: (minimized || hidden) ? (old?.frame ?? visibleFrame) : visibleFrame,
+                frame: frame,
                 displayID: displayID,
-                stowed: minimized || hidden))
+                stowed: stowed,
+                hasLiveFrame: reportedFrame != nil))
         }
     }
     // A few applications report the same AX window more than once.
@@ -230,7 +229,7 @@ func realDockScreen() -> CGDirectDisplayID? {
 @MainActor func raise(_ w: WinInfo, onto screen: NSScreen) {
     let app = NSRunningApplication(processIdentifier: w.pid)
     app?.unhide()
-    move(w.element, frame: w.frame, from: screenOf(w), onto: screen)
+    move(w.element, frame: w.stowed ? w.frame : nil, from: w.stowed ? screenOf(w) : nil, onto: screen)
     AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
     AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
@@ -255,25 +254,121 @@ struct DockStyle: Equatable {
     var showIndicators = true
     var minimizeEffect = "genie"
 
-    // Ratios calibrated against the stock Dock. The indicator has its own
-    // visual lane; it must not make the configured icon smaller.
-    var pad: CGFloat { round(tile * 0.19) }
-    var gap: CGFloat { round(tile * 0.12) }
-    var margin: CGFloat { round(tile * 0.10) }
-    func indicatorLane(for iconSize: CGFloat) -> CGFloat {
-        showIndicators ? max(4, min(8, iconSize * 0.14)) : 0
-    }
-    var thickness: CGFloat { tile + indicatorLane(for: tile) + 2 * pad }
-    var radius: CGFloat { thickness / 2 }
-    var maxScale: CGFloat { magnify ? max(1, large / tile) : 1 }
+    // Dock item bounds include two points between icon canvases. Indicators
+    // sit inside a fixed inset, even when turned off or during magnification.
+    let gap: CGFloat = 2
+    let pad: CGFloat = 4
+    let margin: CGFloat = 5
+    static let iconInset: CGFloat = 7
+    var thickness: CGFloat { tile + 2 * Self.iconInset }
+    var radius: CGFloat { round(thickness * 0.28) }
     var isVertical: Bool { edge != .bottom }
 
-    /// The expanded panel depth, including room for magnified icons to spill
-    /// beyond the resting glass.
-    var expandedDepth: CGFloat {
-        let largestIcon = tile * maxScale
-        return max(thickness,
-                   pad + largestIcon + indicatorLane(for: largestIcon) + pad)
+    /// Compute in screen coordinates so expanding the panel never shifts the
+    /// resting icon centres used to calculate the next magnification sample.
+    func layout(in screen: NSRect, count: Int, pointer: NSPoint? = nil,
+                magnification: CGFloat = 1) -> DockLayout {
+        guard count > 0 else { return DockLayout(frame: .zero, glass: .zero, tiles: []) }
+        let axis = isVertical ? screen.height : screen.width
+        let n = CGFloat(count)
+        let usable = max(1, axis - 2 * pad)
+        let base = n * tile + (n - 1) * gap
+        let scale = min(1, usable / base)
+        let size = tile * scale
+        let spacing = gap * scale
+        let pitch = size + spacing
+        let start = (axis - base * scale) / 2
+        let cursor = pointer.map { isVertical ? screen.maxY - $0.y : $0.x - screen.minX }
+        var sizes = [CGFloat](repeating: size, count: count)
+        var leadingGrowth: CGFloat = 0
+        if magnify, large > tile, let cursor {
+            // A short display can run out of depth before it runs out of
+            // space along the strip, even with a single tile.
+            let maxSide = (isVertical ? screen.width : screen.height) - margin - 2 * Self.iconInset
+            let maxGrowth = max(0, min((large - tile) * scale, maxSide - size))
+            var trailingGrowth: CGFloat = 0
+            // Measured from the Dock's resting centres, the falloff reaches
+            // about three neighbours on either side of the hovered icon.
+            for index in sizes.indices {
+                let centre = start + CGFloat(index) * pitch + size / 2
+                let distance = abs(cursor - centre) / (3.1 * pitch)
+                guard distance < 1 else { continue }
+                let growth = maxGrowth * magnification * cos(distance * .pi / 2)
+                sizes[index] += growth
+                let fraction = min(1, max(0, (cursor - centre) / size + 0.5))
+                leadingGrowth += growth * fraction
+                trailingGrowth += growth * (1 - fraction)
+            }
+
+            // Fit each side of the pointer independently. Compressing the whole
+            // strip shifts the hovered window when one end hits the screen edge.
+            let room = max(0, start - pad)
+            if max(leadingGrowth, trailingGrowth) > room {
+                // Fractional tile count before the cursor, excluding the gaps.
+                let position = min(n, max(0, (cursor - start) / pitch))
+                let whole = floor(position)
+                let before = whole + min(1, (position - whole) * pitch / size)
+                func fit(_ count: CGFloat, _ growth: CGFloat) -> CGFloat {
+                    guard growth > room else { return 1 }
+                    return (count * size + room) / (count * size + growth)
+                }
+                let leadingScale = fit(before, leadingGrowth)
+                let trailingScale = fit(n - before, trailingGrowth)
+                for index in sizes.indices {
+                    let fraction = min(1, max(0, before - CGFloat(index)))
+                    sizes[index] *= fraction * leadingScale + (1 - fraction) * trailingScale
+                }
+                leadingGrowth = min(leadingGrowth, room)
+            }
+        }
+
+        let gaps = (n - 1) * spacing
+        let requested = sizes.reduce(0, +)
+        let length = min(axis, ceil(requested + gaps + 2 * pad))
+        let origin = min(axis - length, max(0, round(start - leadingGrowth - pad)))
+        let depth = ceil(max(tile, sizes.max() ?? tile) + 2 * Self.iconInset)
+        let frame: NSRect
+        let glass: NSRect
+        switch edge {
+        case .bottom:
+            frame = NSRect(x: screen.minX + origin, y: screen.minY + margin,
+                           width: length, height: depth)
+            glass = NSRect(x: 0, y: 0, width: length, height: thickness)
+        case .left, .right:
+            let x = edge == .left ? screen.minX + margin : screen.maxX - margin - depth
+            frame = NSRect(x: x, y: screen.maxY - origin - length, width: depth, height: length)
+            glass = NSRect(x: edge == .left ? 0 : depth - thickness, y: 0,
+                           width: thickness, height: length)
+        }
+
+        var offset = (length - requested - gaps) / 2
+        let tiles = sizes.map { side -> NSRect in
+            let extent = max(tile, side) + 2 * Self.iconInset
+            defer { offset += side + spacing }
+            if isVertical {
+                return NSRect(x: edge == .left ? 0 : depth - extent, y: length - offset - side,
+                              width: extent, height: side)
+            }
+            return NSRect(x: offset, y: 0, width: side, height: extent)
+        }
+        return DockLayout(frame: frame, glass: glass, tiles: tiles)
+    }
+
+    func shouldReveal(at point: NSPoint, in screen: NSRect, visiblePanel: NSRect?) -> Bool {
+        guard screen.contains(point) else { return false }
+        // Once revealed, keep the whole path from the edge to the tiles active.
+        let distance: CGFloat
+        switch edge {
+        case .bottom: distance = point.y - screen.minY
+        case .left: distance = point.x - screen.minX
+        case .right: distance = screen.maxX - point.x
+        }
+        if distance <= 5 { return true }
+        guard let panel = visiblePanel else { return false }
+        if isVertical {
+            return distance <= margin + panel.width && point.y >= panel.minY && point.y < panel.maxY
+        }
+        return distance <= margin + panel.height && point.x >= panel.minX && point.x < panel.maxX
     }
 
     static func current() -> DockStyle {
@@ -299,15 +394,18 @@ struct DockStyle: Equatable {
             autoHideDelay: TimeInterval(delay),
             animationDuration: 0.18,
             showIndicators: flag("show-process-indicators", true),
-            minimizeEffect: d?.string(forKey: "mineffect") ?? "genie",
-            // Dock's exact animation curve is private. This duration tracks
-            // its short settle animation and is used consistently for hover,
-            // reveal, and preference changes.
+            minimizeEffect: d?.string(forKey: "mineffect") ?? "genie"
         )
     }
 }
 
 // MARK: - Dock UI
+
+struct DockLayout {
+    let frame: NSRect  // screen coordinates
+    let glass: NSRect  // panel coordinates
+    let tiles: [NSRect]
+}
 
 final class WinButton: NSButton {
     var win: WinInfo!
@@ -315,146 +413,71 @@ final class WinButton: NSButton {
     var indicatorEdge: DockEdge = .bottom
     var showsIndicator = true
 
-    /// Use a known coordinate system: y grows down, so the indicator lane for
-    /// a bottom dock is always the physical bottom of the tile.
     override var isFlipped: Bool { true }
 
-    private var indicatorLane: CGFloat {
-        guard showsIndicator else { return 0 }
-        return max(4, min(8, min(bounds.width, bounds.height) * 0.14))
+    // A workspace icon can choose a low-resolution representation at the
+    // resting size. Resolve it once with enough pixels for Retina hover.
+    static func artwork(_ image: NSImage?, maximumSize: CGFloat) -> NSImage? {
+        let pixels = max(128, ceil(maximumSize * 2))
+        var source = NSRect(x: 0, y: 0, width: pixels, height: pixels)
+        guard let bitmap = image?.cgImage(forProposedRect: &source, context: nil, hints: nil)
+        else { return image }
+        return NSImage(cgImage: bitmap, size: source.size)
     }
 
-    private func iconRect(in bounds: NSRect) -> NSRect {
-        var rect = bounds
-        let lane = indicatorLane
-        guard lane > 0 else { return rect }
-        switch indicatorEdge {
-        case .bottom:
-            rect.size.height = max(1, rect.height - lane)
-        case .left:
-            rect.size.width = max(1, rect.width - lane)
-        case .right:
-            rect.origin.x += lane
-            rect.size.width = max(1, rect.width - lane)
+    var iconRect: NSRect {
+        let side = min(bounds.width, bounds.height)
+        return NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2,
+                      width: side, height: side)
+    }
+
+    var indicatorRect: NSRect {
+        let d = min(4, min(bounds.width, bounds.height))
+        let centre = switch indicatorEdge {
+        case .bottom: NSPoint(x: bounds.midX, y: bounds.maxY - 6)
+        case .left: NSPoint(x: bounds.minX + 6, y: bounds.midY)
+        case .right: NSPoint(x: bounds.maxX - 6, y: bounds.midY)
         }
-        return rect
+        return NSRect(x: centre.x - d / 2, y: centre.y - d / 2, width: d, height: d)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if let icon {
-            icon.draw(in: iconRect(in: bounds), from: .zero, operation: .sourceOver,
-                      fraction: 1, respectFlipped: true, hints: nil)
-        }
+        icon?.draw(in: iconRect, from: .zero, operation: .sourceOver,
+                   fraction: isHighlighted ? 0.65 : 1, respectFlipped: true,
+                   hints: [.interpolation: NSImageInterpolation.high.rawValue])
         guard showsIndicator, win != nil else { return }
-        let diameter = max(2, min(4, bounds.width * 0.07))
-        let rect: NSRect
-        switch indicatorEdge {
-        case .bottom:
-            rect = NSRect(x: bounds.midX - diameter / 2, y: bounds.maxY - diameter - 1,
-                          width: diameter, height: diameter)
-        case .left:
-            rect = NSRect(x: bounds.maxX - diameter - 1, y: bounds.midY - diameter / 2,
-                          width: diameter, height: diameter)
-        case .right:
-            rect = NSRect(x: 1, y: bounds.midY - diameter / 2,
-                          width: diameter, height: diameter)
-        }
-        NSColor.labelColor.withAlphaComponent(0.85).setFill()
-        NSBezierPath(ovalIn: rect).fill()
+        NSColor.labelColor.withAlphaComponent(0.55).setFill()
+        NSBezierPath(ovalIn: indicatorRect).fill()
     }
-
 }
 
-/// Glass strip plus the icon row. Icons are siblings of the glass view, not its
-/// contentView: NSGlassEffectView only guarantees z-order for its contentView.
 final class DockContentView: NSView {
     let glass = NSGlassEffectView()
     var style = DockStyle()
-    /// Cursor position along the layout axis, in view coords. nil when away.
-    var cursor: CGFloat?
-    var layoutAnimationDuration: TimeInterval = 0
+    var strip: DockLayout? { didSet { needsLayout = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         glass.style = .regular
+        glass.wantsLayer = true
         addSubview(glass)
     }
     required init?(coder: NSCoder) { fatalError() }
 
     var tiles: [WinButton] { subviews.compactMap { $0 as? WinButton } }
 
-    /// Rect a tile occupies given its offset along the edge and its magnified size.
-    private func tileRect(offset: CGFloat, size: CGFloat) -> NSRect {
-        let lane = style.indicatorLane(for: size)
-        return switch style.edge {
-        case .bottom: NSRect(x: offset, y: style.pad, width: size, height: size + lane)
-        case .left:   NSRect(x: style.pad, y: bounds.height - offset - size,
-                             width: size + lane, height: size)
-        case .right:  NSRect(x: bounds.width - style.pad - size - lane,
-                             y: bounds.height - offset - size, width: size + lane, height: size)
-        }
-    }
-
     override func layout() {
         super.layout()
+        guard let strip else { return }
         glass.cornerRadius = style.radius
-        let t = style.thickness
-        glass.frame = switch style.edge {
-        case .bottom: NSRect(x: 0, y: 0, width: bounds.width, height: t)
-        case .left:   NSRect(x: 0, y: 0, width: t, height: bounds.height)
-        case .right:  NSRect(x: bounds.width - t, y: 0, width: t, height: bounds.height)
-        }
-        layoutTiles(animated: false)
-    }
-
-    func layoutTiles(animated: Bool = false) {
-        let s = style, tiles = self.tiles
-        guard !tiles.isEmpty else { return }
-        let axis = s.isVertical ? bounds.height : bounds.width
-        let reach = 2.5 * s.tile  // falloff spans ~2.5 tiles either side, like the Dock
-
-        // Scale each tile from its *unmagnified* centre, then lay the magnified
-        // widths out cumulatively. Cheap approximation of the Dock's curve;
-        // exact would need solving position and width together.
-        let base = CGFloat(tiles.count) * s.tile + CGFloat(tiles.count - 1) * s.gap
-        var centre = (axis - base) / 2 + s.tile / 2
-        var scales: [CGFloat] = []
-        for _ in tiles {
-            var k: CGFloat = 1
-            if let c = cursor, s.maxScale > 1 {
-                let d = abs(c - centre) / reach
-                if d < 1 { k = 1 + (s.maxScale - 1) * cos(d * .pi / 2) }
-            }
-            scales.append(k)
-            centre += s.tile + s.gap
-        }
-
-        var total = scales.reduce(0) { $0 + $1 * s.tile } + CGFloat(tiles.count - 1) * s.gap
-        // A dock cannot grow past the display. Preserve every window, but
-        // proportionally reduce the tile size when there is not enough room.
-        // This is preferable to clipping the last windows or making the
-        // panel extend onto a neighbouring display.
-        let usable = max(1, axis - 2 * s.pad)
-        let compression = min(1, (usable - CGFloat(max(0, tiles.count - 1)) * s.gap)
-            / max(1, scales.reduce(0) { $0 + $1 * s.tile }))
-        if compression < 1 {
-            scales = scales.map { $0 * compression }
-            total = scales.reduce(0) { $0 + $1 * s.tile } + CGFloat(tiles.count - 1) * s.gap
-        }
-        var offset = (axis - total) / 2
-        for (tile, k) in zip(tiles, scales) {
-            let size = s.tile * k
-            let frame = tileRect(offset: offset, size: size)
-            if animated && layoutAnimationDuration > 0 {
-                tile.animator().frame = frame
-            } else {
-                tile.frame = frame
-            }
-            offset += size + s.gap
+        glass.frame = strip.glass
+        glass.layer?.cornerRadius = style.radius
+        glass.layer?.borderWidth = 1
+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        for (button, frame) in zip(tiles, strip.tiles) {
+            button.frame = frame
         }
     }
-
 }
 
 /// Convert between the Quartz coordinates used by Accessibility and the
@@ -507,7 +530,7 @@ func sibDocksUsableFrame(on screen: NSScreen, style: DockStyle) -> NSRect {
 @discardableResult
 func keepWindowOutOfSibDocks(_ window: WinInfo, on screen: NSScreen,
                              style: DockStyle) -> CGRect? {
-    guard !window.stowed else { return nil }
+    guard !window.stowed, window.hasLiveFrame else { return nil }
     let usable = sibDocksUsableFrame(on: screen, style: style)
     let current = cocoaRect(fromCG: window.frame)
     // A window has to cross the display boundary before its centre is
@@ -517,7 +540,8 @@ func keepWindowOutOfSibDocks(_ window: WinInfo, on screen: NSScreen,
     // between displays becomes impossible. This also leaves intentionally
     // spanning windows alone.
     guard screen.frame.contains(current) else { return nil }
-    guard !usable.contains(current) else { return nil }
+    guard !usable.isEmpty, !usable.contains(current),
+          axValue(window.element, "AXFullScreen") as? Bool != true else { return nil }
 
     let width = min(current.width, usable.width)
     let height = min(current.height, usable.height)
@@ -530,8 +554,9 @@ func keepWindowOutOfSibDocks(_ window: WinInfo, on screen: NSScreen,
 
     let needsSizeChange = abs(target.width - current.width) > 0.5
         || abs(target.height - current.height) > 0.5
-    let needsPositionChange = abs(target.minX - current.minX) > 0.5
-        || abs(target.minY - current.minY) > 0.5
+    // AX size changes preserve the top-left corner, unlike Cocoa's bottom-left.
+    let needsPositionChange = abs(targetCG.minX - window.frame.minX) > 0.5
+        || abs(targetCG.minY - window.frame.minY) > 0.5
     let sizeChanged = !needsSizeChange || setAXSize(window.element, target.size)
     let positionChanged = !needsPositionChange || setAXPosition(window.element, targetCG.origin)
     // Do not replace the cached restore frame when the app rejects either AX
@@ -540,15 +565,99 @@ func keepWindowOutOfSibDocks(_ window: WinInfo, on screen: NSScreen,
     return targetCG
 }
 
+/// A separate click-through panel lets titles extend beyond either end of
+/// the strip without enlarging its mouse-catching area.
+final class DockTitlePanel: NSPanel {
+    private let label = NSTextField(labelWithString: "")
+    private let backdrop = NSVisualEffectView()
+    private var tailX: CGFloat?
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        level = .popUpMenu
+        backdrop.material = .popover
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        contentView = backdrop
+        label.font = .systemFont(ofSize: 14, weight: .light)
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingMiddle
+        label.maximumNumberOfLines = 1
+        backdrop.addSubview(label)
+    }
+
+    func show(_ title: String, at tile: NSRect, edge: DockEdge, in screen: NSRect) {
+        if label.stringValue != title { label.stringValue = title }
+        let width = min(ceil(label.intrinsicContentSize.width) + 28, min(420, screen.width - 24))
+        let bubble = NSSize(width: width, height: 26)
+        let tail: CGFloat = 6
+        var box = NSRect(origin: .zero, size: bubble)
+        var target = box
+        if edge == .bottom {
+            box.origin.y = tail
+            target.size.height += tail
+            target.origin = NSPoint(x: tile.midX - width / 2, y: tile.maxY - 4)
+        } else {
+            if edge == .left { box.origin.x = tail }
+            target.size.width += tail
+            target.origin.x = edge == .left ? tile.maxX - 4 : tile.minX - target.width + 4
+            target.origin.y = tile.midY - bubble.height / 2
+        }
+        target.origin.x = round(max(screen.minX + 4, min(target.minX, screen.maxX - target.width - 4)))
+        target.origin.y = round(max(screen.minY + 4, min(target.minY, screen.maxY - target.height - 4)))
+        let x = edge == .bottom ? min(box.maxX - 14, max(box.minX + 14, round(tile.midX - target.minX)))
+                               : (edge == .left ? 0 : target.width)
+        let rebuildMask = frame.size != target.size || tailX != x
+        if frame != target { setFrame(target, display: false) }
+        if rebuildMask {
+            tailX = x
+            label.frame = box.insetBy(dx: 10, dy: 4)
+            let path = NSBezierPath(roundedRect: box, xRadius: 13, yRadius: 13)
+            let tip = NSBezierPath()
+            if edge == .bottom {
+                tip.move(to: NSPoint(x: x - 10, y: tail + 1))
+                tip.curve(to: NSPoint(x: x, y: 0), controlPoint1: NSPoint(x: x - 4, y: tail),
+                          controlPoint2: NSPoint(x: x - 2, y: 0))
+                tip.curve(to: NSPoint(x: x + 10, y: tail + 1), controlPoint1: NSPoint(x: x + 2, y: 0),
+                          controlPoint2: NSPoint(x: x + 4, y: tail))
+            } else {
+                let base = edge == .left ? box.minX + 1 : box.maxX - 1
+                tip.move(to: NSPoint(x: base, y: box.midY - 7))
+                tip.line(to: NSPoint(x: x, y: box.midY))
+                tip.line(to: NSPoint(x: base, y: box.midY + 7))
+            }
+            tip.close()
+            backdrop.maskImage = NSImage(size: target.size, flipped: false) { _ in
+                NSColor.black.setFill()
+                path.fill()
+                tip.fill()
+                return true
+            }
+            invalidateShadow()
+        }
+        if !isVisible { orderFront(nil) }
+    }
+}
+
 final class DockPanel: NSPanel {
+    private var titlePanel: DockTitlePanel?
+
     private var shown: [WinInfo] = []
     private var shownStyle: DockStyle?
     private var shownScreenID: CGDirectDisplayID?
     private var shownScreenFrame: NSRect = .zero
-    private var shownSystemDockSuppressed = false
     /// The display this strip belongs to; clicking a tile sends the window here.
     private var homeScreen: NSScreen?
     private var hideWorkItem: DispatchWorkItem?
+    private var hoverPoint: NSPoint?
+    private var zoom: CGFloat = 0
+    private var zoomTask: Task<Void, Never>?
     private var body: DockContentView { contentView as! DockContentView }
     var stateDidChange: (() -> Void)?
 
@@ -566,38 +675,40 @@ final class DockPanel: NSPanel {
         // The system Dock does not cover another app's true full-screen Space.
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
         contentView = DockContentView()
     }
 
-    func update(_ wins: [WinInfo], style: DockStyle, on screen: NSScreen,
-                systemDockIsPresent: Bool = false) {
-        guard wins != shown || style != shownStyle
-                || screen.displayID != shownScreenID
-                || screen.frame != shownScreenFrame
-                || systemDockIsPresent != shownSystemDockSuppressed else { return }
+    override func orderOut(_ sender: Any?) {
+        zoomTask?.cancel()
+        titlePanel?.orderOut(nil)
+        super.orderOut(sender)
+    }
+
+    func update(_ wins: [WinInfo], style: DockStyle, on screen: NSScreen) {
+        let layoutChanged = style != shownStyle || screen.displayID != shownScreenID
+            || screen.frame != shownScreenFrame
+        // Keep button tracking and open context menus intact during AX moves.
+        guard layoutChanged || !wins.elementsEqual(shown, by: { $0.matchesTile($1) }) else { return }
+        let point = NSEvent.mouseLocation
+        // A title or frame update must not hide a magnified tile under the pointer.
+        let keepExpanded = !layoutChanged && wins.count == shown.count
+            && isVisible && hoverPoint != nil && frame.contains(point)
         shown = wins
         shownStyle = style
         shownScreenID = screen.displayID
         shownScreenFrame = screen.frame
-        shownSystemDockSuppressed = systemDockIsPresent
         homeScreen = screen
         body.style = style
-        body.layoutAnimationDuration = style.animationDuration
-        // update() always lays out a fresh resting frame. A hover state from
-        // the previous frame would otherwise magnify into the compact bounds
-        // after a display reconfiguration or Dock handoff.
-        body.cursor = nil
-
-        hideWorkItem?.cancel()
-        // Nothing to point at: no tiles on this display, or the real Dock is here.
-        guard !systemDockIsPresent, !wins.isEmpty else {
-            body.tiles.forEach { $0.removeFromSuperview() }
-            alphaValue = 1
+        hoverPoint = nil
+        cancelHide()
+        body.tiles.forEach { $0.removeFromSuperview() }
+        guard !wins.isEmpty else {
             orderOut(nil)
             return
         }
 
-        body.tiles.forEach { $0.removeFromSuperview() }
+        var artwork: [pid_t: NSImage] = [:]
         for w in wins {
             let b = WinButton()
             b.win = w
@@ -605,114 +716,113 @@ final class DockPanel: NSPanel {
             b.bezelStyle = .regularSquare
             b.imagePosition = .imageOnly
             b.imageScaling = .scaleProportionallyUpOrDown
-            b.icon = NSRunningApplication(processIdentifier: w.pid)?.icon
+            if artwork[w.pid] == nil {
+                let image = NSRunningApplication(processIdentifier: w.pid)?.icon
+                artwork[w.pid] = WinButton.artwork(image, maximumSize: style.magnify ? style.large : style.tile)
+            }
+            b.icon = artwork[w.pid]
             b.image = nil
-            b.toolTip = w.title
+            b.setAccessibilityLabel(w.title)
             b.alphaValue = w.stowed ? 0.45 : 1
             b.indicatorEdge = style.edge
             b.showsIndicator = style.showIndicators
             b.target = self
             b.action = #selector(click(_:))
-            b.menu = nativeContextMenu(for: b)
+            b.menu = nativeContextMenu(for: w)
             body.addSubview(b)
         }
 
-        // At rest the panel is only as deep and long as the visible glass.
-        // Magnification expands it temporarily from hover().
-        let depth = style.thickness
-        let n = CGFloat(wins.count)
-        let length = n * style.tile + (n - 1) * style.gap + 2 * style.pad
-        let frame = frame(on: screen, style: style, length: length, depth: depth)
-        setFrame(frame, display: true)
-        body.needsLayout = true
-        if style.autoHide && !nearEdge(NSEvent.mouseLocation) {
+        positionStrip(at: keepExpanded ? point : nil)
+        if style.autoHide && !shouldReveal(at: point) {
             orderOut(nil)
         } else {
             reveal(animated: false)
+            hover(point)
         }
     }
 
-    /// Follow the cursor for magnification while the visible dock panel keeps
-    /// mouse events enabled for reliable primary and secondary clicks.
+    private func shouldReveal(at point: NSPoint) -> Bool {
+        guard let homeScreen else { return false }
+        return body.style.shouldReveal(at: point, in: homeScreen.frame,
+                                       visiblePanel: isVisible ? frame : nil)
+    }
+
     func hover(_ screenPoint: NSPoint) {
         guard !shown.isEmpty else { return }
-        if body.style.autoHide {
-            if nearEdge(screenPoint) {
-                hideWorkItem?.cancel()
-                reveal(animated: true)
-            } else {
-                scheduleHide()
-                return
+        if body.style.autoHide && !shouldReveal(at: screenPoint) {
+            titlePanel?.orderOut(nil)
+            scheduleHide()
+            return
+        }
+        reveal(animated: true)
+        let style = body.style
+        let hitArea = frame.insetBy(dx: style.isVertical ? -style.margin : 0,
+                                    dy: style.isVertical ? 0 : -style.margin)
+        let point = hitArea.contains(screenPoint) && homeScreen?.frame.contains(screenPoint) == true
+            ? screenPoint : nil
+        guard point != hoverPoint else { return }
+        positionStrip(at: point, animated: true)
+    }
+
+    private func positionStrip(at point: NSPoint?, animated: Bool = false) {
+        let previous = hoverPoint
+        hoverPoint = point
+        if point == nil { titlePanel?.orderOut(nil) }
+        // Track motion directly across the row. Ease only on entry and exit,
+        // so the glass and icons stay in sync even if the pointer reverses.
+        if animated, previous != nil, point != nil {
+            renderStrip(at: point)
+            return
+        }
+        zoomTask?.cancel()
+        let target: CGFloat = point == nil ? 0 : 1
+        guard animated, body.style.magnify, zoom != target,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            zoom = target
+            renderStrip(at: point)
+            return
+        }
+        let initial = zoom
+        let start = CACurrentMediaTime()
+        let duration = body.style.animationDuration
+        zoomTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                let t = min(1, (CACurrentMediaTime() - start) / duration)
+                self.zoom = initial + (target - initial) * (1 - (1 - t) * (1 - t))
+                self.renderStrip(at: self.hoverPoint ?? previous)
+                if t >= 1 { break }
+                try? await Task.sleep(for: .milliseconds(16))
             }
-        } else if !isVisible {
-            reveal(animated: true)
-        }
-        let p = body.convert(convertPoint(fromScreen: screenPoint), from: nil)
-        let inside = NSPointInRect(p, body.bounds)
-        let cursor: CGFloat? = inside ? (body.style.isVertical ? p.y : p.x) : nil
-        let wasExpanded = body.cursor != nil && body.style.magnify
-        let changed: Bool
-        if let old = body.cursor, let cursor {
-            changed = abs(old - cursor) > 0.5
-        } else {
-            changed = body.cursor != cursor
-        }
-        body.cursor = cursor
-        let isExpanded = cursor != nil && body.style.magnify
-        if isExpanded != wasExpanded {
-            resizeForHover(expanded: isExpanded)
-        }
-        if changed {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = body.style.animationDuration
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                body.layoutAnimationDuration = context.duration
-                body.layoutTiles(animated: true)
-            }
         }
     }
 
-    private func nearEdge(_ point: NSPoint) -> Bool {
-        guard let screen = homeScreen, screen.frame.contains(point) else { return false }
-        let f = screen.frame
-        let slop: CGFloat = 5
-        switch body.style.edge {
-        case .bottom: return point.y <= f.minY + slop
-        case .left: return point.x <= f.minX + slop
-        case .right: return point.x >= f.maxX - slop
-        }
-    }
-
-    private func frame(on screen: NSScreen, style: DockStyle,
-                       length: CGFloat, depth: CGFloat) -> NSRect {
-        let f = screen.frame
-        switch style.edge {
-        case .bottom:
-            return NSRect(x: f.midX - length / 2, y: f.minY + style.margin,
-                          width: min(length, f.width), height: depth)
-        case .left:
-            return NSRect(x: f.minX + style.margin, y: f.midY - length / 2,
-                          width: depth, height: min(length, f.height))
-        case .right:
-            return NSRect(x: f.maxX - style.margin - depth, y: f.midY - length / 2,
-                          width: depth, height: min(length, f.height))
-        }
-    }
-
-    private func resizeForHover(expanded: Bool) {
+    private func renderStrip(at point: NSPoint?) {
         guard let screen = homeScreen, !shown.isEmpty else { return }
-        let scale = expanded ? body.style.maxScale : 1
-        let count = CGFloat(shown.count)
-        let length = count * body.style.tile * scale
-            + (count - 1) * body.style.gap + 2 * body.style.pad
-        let depth = expanded ? body.style.expandedDepth : body.style.thickness
-        let target = frame(on: screen, style: body.style, length: length, depth: depth)
-        setFrame(target, display: true, animate: true)
-        body.needsLayout = true
+        let strip = body.style.layout(in: screen.frame, count: shown.count, pointer: point,
+                                      magnification: zoom)
+        if frame != strip.frame { setFrame(strip.frame, display: false) }
+        body.strip = strip
+        body.layoutSubtreeIfNeeded()
+        guard let point = hoverPoint else { return }
+        let local = NSPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        guard let index = strip.tiles.firstIndex(where: { $0.contains(local) }),
+              !shown[index].title.isEmpty else {
+            titlePanel?.orderOut(nil)
+            return
+        }
+        if titlePanel == nil { titlePanel = DockTitlePanel() }
+        titlePanel?.appearance = appearance
+        let tile = strip.tiles[index].offsetBy(dx: frame.minX, dy: frame.minY)
+        titlePanel?.show(shown[index].title, at: tile, edge: body.style.edge, in: screen.frame)
+    }
+
+    private func cancelHide() {
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
     }
 
     private func reveal(animated: Bool) {
-        hideWorkItem?.cancel()
+        cancelHide()
         guard !isVisible else { return }
         alphaValue = 0
         orderFront(nil)
@@ -728,10 +838,13 @@ final class DockPanel: NSPanel {
     }
 
     private func scheduleHide() {
-        hideWorkItem?.cancel()
+        guard isVisible, hideWorkItem == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isVisible else { return }
+            guard let self else { return }
+            self.hideWorkItem = nil
+            guard self.isVisible, !self.shouldReveal(at: NSEvent.mouseLocation) else { return }
             self.orderOut(nil)
+            if self.hoverPoint != nil { self.positionStrip(at: nil) }
         }
         hideWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + body.style.autoHideDelay, execute: work)
@@ -741,78 +854,51 @@ final class DockPanel: NSPanel {
     /// rendering. The menu inherits the user's current system appearance, so
     /// it stays consistent with macOS instead of maintaining a second custom
     /// menu surface in SibDocks.
-    private func nativeContextMenu(for button: WinButton) -> NSMenu {
-        let app = NSRunningApplication(processIdentifier: button.win.pid)
+    private func nativeContextMenu(for window: WinInfo) -> NSMenu {
+        let app = NSRunningApplication(processIdentifier: window.pid)
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let showTitle = button.win.stowed ? "Open" : "Show"
-        menu.addItem(nativeMenuItem(showTitle, #selector(menuShow(_:)), button))
-        menu.addItem(nativeMenuItem("Show All Windows", #selector(menuShowAll(_:)), button,
+        let showTitle = window.stowed ? "Open" : "Show"
+        menu.addItem(nativeMenuItem(showTitle, #selector(menuShow(_:)), window))
+        menu.addItem(nativeMenuItem("Show All Windows", #selector(menuShowAll(_:)), window,
                                    enabled: app != nil))
         menu.addItem(.separator())
 
         let options = NSMenu(title: "Options")
-        options.addItem(nativeMenuItem("Show in Finder", #selector(menuShowInFinder(_:)), button,
+        options.addItem(nativeMenuItem("Show in Finder", #selector(menuShowInFinder(_:)), window,
                                        enabled: app?.bundleURL != nil))
         let optionsItem = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")
         optionsItem.submenu = options
         menu.addItem(optionsItem)
         menu.addItem(.separator())
 
-        menu.addItem(nativeMenuItem("Hide", #selector(menuHide(_:)), button,
+        menu.addItem(nativeMenuItem("Hide", #selector(menuHide(_:)), window,
                                    enabled: app != nil && !(app?.isHidden ?? true)))
-        menu.addItem(nativeMenuItem("Quit", #selector(menuQuit(_:)), button, enabled: app != nil))
+        menu.addItem(nativeMenuItem("Quit", #selector(menuQuit(_:)), window, enabled: app != nil))
         return menu
     }
 
-    private func nativeMenuItem(_ title: String, _ action: Selector, _ button: WinButton,
+    private func nativeMenuItem(_ title: String, _ action: Selector, _ window: WinInfo,
                                 enabled: Bool = true) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        item.representedObject = button
+        // The button owns its menu, so items must not retain the button.
+        item.representedObject = window
         item.isEnabled = enabled
         return item
     }
 
-    private func menuButton(_ item: NSMenuItem) -> WinButton? {
-        item.representedObject as? WinButton
-    }
-
     @objc private func menuShow(_ item: NSMenuItem) {
-        guard let button = menuButton(item) else { return }
-        contextShow(button)
+        guard let window = item.representedObject as? WinInfo, let homeScreen else { return }
+        raise(window, onto: homeScreen)
     }
 
     @objc private func menuShowAll(_ item: NSMenuItem) {
-        guard let button = menuButton(item) else { return }
-        contextShowAll(button)
-    }
-
-    @objc private func menuShowInFinder(_ item: NSMenuItem) {
-        guard let button = menuButton(item) else { return }
-        contextShowInFinder(button)
-    }
-
-    @objc private func menuHide(_ item: NSMenuItem) {
-        guard let button = menuButton(item) else { return }
-        contextHide(button)
-    }
-
-    @objc private func menuQuit(_ item: NSMenuItem) {
-        guard let button = menuButton(item) else { return }
-        contextQuit(button)
-    }
-
-    private func contextShow(_ button: WinButton) {
-        guard let homeScreen else { return }
-        raise(button.win, onto: homeScreen)
-    }
-
-    private func contextShowAll(_ button: WinButton) {
-        let app = NSRunningApplication(processIdentifier: button.win.pid)
+        guard let selected = item.representedObject as? WinInfo else { return }
+        let app = NSRunningApplication(processIdentifier: selected.pid)
         app?.unhide()
-        for window in shown where window.pid == button.win.pid {
+        for window in shown where window.pid == selected.pid {
             AXUIElementSetAttributeValue(window.element, kAXMinimizedAttribute as CFString,
                                          kCFBooleanFalse)
             AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
@@ -820,27 +906,31 @@ final class DockPanel: NSPanel {
         app?.activate()
     }
 
-    private func contextShowInFinder(_ button: WinButton) {
-        guard let url = NSRunningApplication(processIdentifier: button.win.pid)?.bundleURL
+    @objc private func menuShowInFinder(_ item: NSMenuItem) {
+        guard let window = item.representedObject as? WinInfo,
+              let url = NSRunningApplication(processIdentifier: window.pid)?.bundleURL
         else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    private func contextHide(_ button: WinButton) {
-        NSRunningApplication(processIdentifier: button.win.pid)?.hide()
+    @objc private func menuHide(_ item: NSMenuItem) {
+        guard let window = item.representedObject as? WinInfo else { return }
+        NSRunningApplication(processIdentifier: window.pid)?.hide()
         stateDidChange?()
     }
 
-    private func contextQuit(_ button: WinButton) {
-        NSRunningApplication(processIdentifier: button.win.pid)?.terminate()
+    @objc private func menuQuit(_ item: NSMenuItem) {
+        guard let window = item.representedObject as? WinInfo else { return }
+        NSRunningApplication(processIdentifier: window.pid)?.terminate()
         stateDidChange?()
     }
 
     @objc private func click(_ sender: WinButton) {
+        titlePanel?.orderOut(nil)
         guard let homeScreen else { return }
         let wasStowed = sender.win.stowed
         raise(sender.win, onto: homeScreen)
-        guard wasStowed else { return }
+        guard wasStowed, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
 
         // Let the restored window use the same short Dock-style departure
         // animation as the system Dock. The exact Genie shader is private, so
@@ -866,6 +956,14 @@ final class DockPanel: NSPanel {
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             sender.animator().frame = collapsed
             sender.animator().alphaValue = 0
+        } completionHandler: { [weak sender] in
+            // A rejected or delayed AX restore leaves the model unchanged.
+            // Keep the original tile clickable until a refresh replaces it.
+            Task { @MainActor [weak sender] in
+                guard let sender, let view = sender.superview as? DockContentView else { return }
+                sender.alphaValue = 0.45
+                view.needsLayout = true
+            }
         }
     }
 }
@@ -893,50 +991,50 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
     private var accessibilityItem: NSMenuItem?
     private var launchAtLoginItem: NSMenuItem?
     private var hoverMonitor: Any?
+    private var localHoverMonitor: Any?
     private var observers: [pid_t: AXObserver] = [:]
-    private var trustTimer: Timer?
+    private var observedWindows: Set<WindowID> = []
     private var locations: [WindowID: WindowLocation] = [:]
     private var tickPending = false
 
     func applicationDidFinishLaunching(_: Notification) {
         NSApp.applicationIconImage = runtimeIcon()
         installStatusItem()
-        guard AXIsProcessTrustedWithOptions(
-            ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        ) else {
-            // Rebuilding changes the binary's cdhash, which invalidates the
-            // Accessibility grant, so this wait is a normal part of the dev
-            // loop. Poll rather than quit, so approving is the only step.
-            NSLog("SibDocks: waiting for Accessibility approval...")
-            // Start the display surfaces even before permission is granted.
-            // They remain empty until Accessibility becomes trusted, but this
-            // makes the per-display dock visible and lets the app recover
-            // without requiring another launch.
-            updateAccessibilityMenuItem()
-            start()
-            trustTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, AXIsProcessTrusted() else { return }
-                    self.trustTimer?.invalidate()
-                    self.trustTimer = nil
-                    self.updateAccessibilityMenuItem()
-                    self.start()
-                    self.tick()
-                }
+        if CommandLine.arguments.contains("--selftest") {
+            // Let AppKit lay out the real status button before capturing it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let button = self.statusItem?.button,
+                      let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds)
+                else { exit(1) }
+                button.cacheDisplay(in: button.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
+                FileHandle.standardOutput.write(png)
+                exit(0)
             }
             return
         }
-        updateAccessibilityMenuItem()
+        if !AXIsProcessTrustedWithOptions(
+            ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        ) {
+            NSLog("SibDocks: waiting for Accessibility approval...")
+        }
         start()
     }
 
     private func installStatusItem() {
         guard statusItem == nil else { return }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = menuIcon()
-        item.button?.toolTip = "SibDocks"
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.imagePosition = .imageOnly
+            button.image = menuIcon()
+            button.toolTip = "SibDocks"
+            button.setAccessibilityLabel("SibDocks")
+        }
         let menu = NSMenu()
         menu.delegate = self
+        // The permission item has a valid target even when access is granted.
+        // AppKit's automatic validation would re-enable it in that state.
+        menu.autoenablesItems = false
         let accessibility = NSMenuItem(
             title: "Accessibility Access Required…",
             action: #selector(openAccessibilitySettings(_:)),
@@ -956,10 +1054,20 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
         launchAtLoginItem = launchAtLogin
         updateLaunchAtLoginMenuItem()
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit SibDocks",
-                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = menu.addItem(withTitle: "Quit SibDocks",
+                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
         item.menu = menu
         statusItem = item
+    }
+
+    // Reopening an LSUIElement app normally has no visible effect. Provide
+    // the same controls even if the menu bar is full or its icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard let menu = statusItem?.menu else { return false }
+        sender.activate()
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        return false
     }
 
     private func start() {
@@ -970,14 +1078,13 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
 
-        // Global monitor rather than tracking areas: the panels are click-through
-        // wherever the dock is not drawn, so they cannot rely on their own events.
-        hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let p = NSEvent.mouseLocation
-                for dock in self.docks.values { dock.hover(p) }
-            }
+        // Global monitors skip events delivered to our own panels.
+        hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateHover() }
+        }
+        localHoverMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            MainActor.assumeIsolated { self?.updateHover() }
+            return event
         }
 
         // Keep a low-frequency reconciliation pass for apps that do not emit
@@ -1000,12 +1107,19 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
         tick()
     }
 
-    private func updateAccessibilityMenuItem() {
+    private func updateHover() {
+        let point = NSEvent.mouseLocation
+        for dock in docks.values { dock.hover(point) }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === statusItem?.menu else { return }
         let trusted = AXIsProcessTrusted()
         accessibilityItem?.title = trusted
             ? "Accessibility Access Granted"
             : "Accessibility Access Required…"
         accessibilityItem?.isEnabled = !trusted
+        updateLaunchAtLoginMenuItem()
     }
 
     @objc private func openAccessibilitySettings(_ sender: NSMenuItem) {
@@ -1017,11 +1131,6 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             guard let url = URL(string: rawURL), NSWorkspace.shared.open(url) else { continue }
             return
         }
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        guard menu === statusItem?.menu else { return }
-        updateLaunchAtLoginMenuItem()
     }
 
     private func updateLaunchAtLoginMenuItem() {
@@ -1048,8 +1157,32 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
     }
 
     private func menuIcon() -> NSImage {
-        let image = NSImage(systemSymbolName: "dock.rectangle",
-                            accessibilityDescription: "SibDocks")!
+        // Give the menu bar concrete template bitmaps at both display scales.
+        let size = NSSize(width: 20, height: 12)
+        let image = NSImage(size: size)
+        for scale in [1, 2] {
+            guard let context = CGContext(data: nil, width: 20 * scale, height: 12 * scale,
+                                          bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { continue }
+            context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            context.setFillColor(gray: 0, alpha: 1)
+            let bar = CGRect(x: 0, y: 7, width: 13, height: 5)
+            let dot = CGRect(x: 15, y: 7, width: 5, height: 5)
+            for _ in 0..<2 {
+                context.addPath(CGPath(roundedRect: bar, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+                context.fillPath()
+                context.fillEllipse(in: dot)
+                context.translateBy(x: size.width, y: size.height)
+                context.scaleBy(x: -1, y: -1)
+            }
+            guard let bitmap = context.makeImage() else { continue }
+            let rep = NSBitmapImageRep(cgImage: bitmap)
+            rep.size = size
+            image.addRepresentation(rep)
+        }
+        image.accessibilityDescription = "SibDocks"
         image.isTemplate = true
         return image
     }
@@ -1075,9 +1208,11 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
         if let hoverMonitor {
             NSEvent.removeMonitor(hoverMonitor)
         }
+        if let localHoverMonitor {
+            NSEvent.removeMonitor(localHoverMonitor)
+        }
         timer?.invalidate()
         dockOwnershipTimer?.invalidate()
-        trustTimer?.invalidate()
         for observer in observers.values {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         }
@@ -1099,6 +1234,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             guard AXObserverCreate(pid, accessibilityCallback, &observer) == .success,
                   let observer else { continue }
             let appElement = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appElement, 0.25)
             for notification in [
                 kAXWindowCreatedNotification,
                 kAXUIElementDestroyedNotification,
@@ -1111,20 +1247,25 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             observers[pid] = observer
         }
 
-        // Value changes are where most applications report AXMinimized. Add
-        // the window-level observers after the app observer has been created.
-        for window in windows {
+        // Avoid repeating every AX registration on every move notification.
+        observedWindows.formIntersection(windows.map(\.id))
+        for window in windows where !observedWindows.contains(window.id) {
             guard let observer = observers[window.pid] else { continue }
             let notifications: [String] = [
                 kAXUIElementDestroyedNotification,
+                kAXWindowMiniaturizedNotification,
+                kAXWindowDeminiaturizedNotification,
                 kAXMovedNotification,
                 kAXResizedNotification,
                 kAXTitleChangedNotification,
                 kAXValueChangedNotification
             ]
+            var retry = false
             for notification in notifications {
-                AXObserverAddNotification(observer, window.element, notification as CFString, refcon)
+                let result = AXObserverAddNotification(observer, window.element, notification as CFString, refcon)
+                if result == .cannotComplete { retry = true; break }
             }
+            if !retry { observedWindows.insert(window.id) }
         }
     }
 
@@ -1132,8 +1273,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
         // AX queries can wait for the per-application messaging timeout when
         // macOS has not granted Accessibility to this binary. Do not block
         // the main thread on every running app while waiting for approval:
-        // render the display surfaces immediately and resume enumeration as
-        // soon as the trust timer observes access.
+        // the regular one-second poll resumes enumeration after approval.
         let wins = AXIsProcessTrusted()
             ? listWindows(using: &locations)
             : []
@@ -1163,9 +1303,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             ?? (lastDockHostScreen.flatMap { screenIDs.contains($0) ? $0 : nil })
             ?? primaryID
         lastDockHostScreen = dockHost
-        // Keep a panel alive while the real Dock visits its display. This
-        // preserves the panel's state and lets the same panel be revealed as
-        // soon as the real Dock leaves, instead of relying on reconstruction.
+        // Remove panels when a display disconnects or takes over the real Dock.
         let live = screenIDs.subtracting([dockHost].compactMap { $0 })
         for (id, dock) in Array(docks) where !live.contains(id) {
             dock.orderOut(nil); docks[id] = nil
@@ -1201,8 +1339,7 @@ private func accessibilityCallback(observer: AXObserver, element: AXUIElement,
             if dock.stateDidChange == nil {
                 dock.stateDidChange = { [weak self] in self?.scheduleTick() }
             }
-            dock.update(byScreen[id] ?? [], style: style, on: screen,
-                        systemDockIsPresent: id == dockHost)
+            dock.update(byScreen[id] ?? [], style: style, on: screen)
         }
     }
 }
@@ -1215,7 +1352,7 @@ extension NSScreen {
 
 let app = NSApplication.shared
 
-if CommandLine.arguments.contains("--selftest") {
+if CommandLine.arguments.contains("--selftest") && !CommandLine.arguments.contains("--menu-icon") {
     guard let mainScreen = primaryScreen() else {
         print("selftest requires an active WindowServer session")
         exit(2)
@@ -1225,37 +1362,93 @@ if CommandLine.arguments.contains("--selftest") {
         let p = CGPoint(x: 5, y: y)
         assert(cocoaPoint(cocoaPoint(p)) == p)
     }
-    // Magnification layout: tiles must never overlap, the tile under the
-    // cursor must be the biggest, and no cursor must mean no magnification.
-    // Give vertical docks the same usable axis as the horizontal case. The
-    // real panel compresses only when a display genuinely has too many tiles.
-    let cv = DockContentView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+    // Check the same layout used to position live panels on all three edges.
+    let testScreen = NSRect(x: -900, y: -250, width: 800, height: 600)
     for edge in [DockEdge.bottom, .left, .right] {
-        cv.style = DockStyle(tile: 42, large: 72, magnify: true, edge: edge)
-        cv.subviews.compactMap { $0 as? WinButton }.forEach { $0.removeFromSuperview() }
-        for _ in 0..<6 { cv.addSubview(WinButton()) }
-
-        let axisMid: CGFloat = 300
-        cv.cursor = axisMid
-        cv.layoutTiles()
-        let rects = cv.tiles.map(\.frame)
-        let along: (NSRect) -> CGFloat = { cv.style.isVertical ? $0.midY : $0.midX }
-        let extent: (NSRect) -> CGFloat = { cv.style.isVertical ? $0.height : $0.width }
-        for (a, b) in zip(rects, rects.dropFirst()) {
-            let gap = abs(along(b) - along(a)) - (extent(a) + extent(b)) / 2
-            assert(gap > -0.01, "magnified tiles overlap on \(edge)")
+        let native = DockStyle(tile: 42, large: 72, magnify: true, edge: edge)
+        let rest = native.layout(in: testScreen, count: 6)
+        var noDots = native
+        noDots.showIndicators = false
+        assert(noDots.layout(in: testScreen, count: 6).frame == rest.frame)
+        let along: (NSRect) -> CGFloat = { native.isVertical ? $0.midY : $0.midX }
+        let extent: (NSRect) -> CGFloat = { native.isVertical ? $0.height : $0.width }
+        let depth: (NSRect) -> CGFloat = { native.isVertical ? $0.width : $0.height }
+        assert(depth(rest.glass) == 56 && extent(rest.glass) == 270)
+        assert(rest.tiles.allSatisfy { extent($0) == 42 })
+        assert(abs(along(rest.tiles[1]) - along(rest.tiles[0])) == 44)
+        let button = WinButton(frame: rest.tiles[0])
+        button.indicatorEdge = edge
+        let icon = button.iconRect
+        assert(icon.width == 42 && icon.height == 42)
+        button.showsIndicator = false
+        assert(button.iconRect == icon)
+        switch edge {
+        case .bottom: assert(button.indicatorRect.midY == button.bounds.maxY - 6)
+        case .left: assert(button.indicatorRect.midX == 6)
+        case .right: assert(button.indicatorRect.midX == button.bounds.maxX - 6)
         }
-        let widest = rects.map(extent).max()!
-        let nearest = rects.min { abs(along($0) - axisMid) < abs(along($1) - axisMid) }!
-        assert(extent(nearest) == widest, "cursor tile is not the largest on \(edge)")
-        assert(widest <= 72.01, "magnified past largesize on \(edge)")
+        for index in rest.tiles.indices {
+            let target = rest.tiles[index].offsetBy(dx: rest.frame.minX, dy: rest.frame.minY)
+            let point = NSPoint(x: target.midX, y: target.midY)
+            let zoom = native.layout(in: testScreen, count: 6, pointer: point)
+            let entering = native.layout(in: testScreen, count: 6, pointer: point, magnification: 0.5)
+            assert(abs(extent(entering.tiles[index]) - 57) < 0.01)
+            let hovered = zoom.tiles[index].offsetBy(dx: zoom.frame.minX, dy: zoom.frame.minY)
+            assert(abs(extent(hovered) - 72) < 0.01 && abs(along(hovered) - along(target)) <= 1)
+            assert(zoom.tiles.allSatisfy { extent($0) <= 72 })
+            assert(depth(zoom.glass) == 56 && extent(zoom.glass) == extent(zoom.frame))
+            for (a, b) in zip(zoom.tiles, zoom.tiles.dropFirst()) { assert(!a.intersects(b)) }
+        }
 
-        cv.cursor = nil
-        cv.layoutTiles()
-        assert(cv.tiles.allSatisfy { abs(extent($0.frame) - 42) < 0.01 },
-               "tiles magnified with no cursor on \(edge)")
+        let screen = testScreen
+        let style = DockStyle(tile: 128, large: 192, magnify: true, edge: edge, autoHide: true)
+        let panel = style.layout(in: screen, count: 2).frame
+        let tilePoint = NSPoint(x: panel.midX, y: panel.midY)
+        assert(!style.shouldReveal(at: tilePoint, in: screen, visiblePanel: nil))
+        assert(style.shouldReveal(at: tilePoint, in: screen, visiblePanel: panel))
+        func pointFromEdge(_ distance: CGFloat) -> NSPoint {
+            switch edge {
+            case .bottom: NSPoint(x: panel.midX, y: screen.minY + distance)
+            case .left: NSPoint(x: screen.minX + distance, y: panel.midY)
+            case .right: NSPoint(x: screen.maxX - distance, y: panel.midY)
+            }
+        }
+        assert(style.shouldReveal(at: pointFromEdge(1), in: screen, visiblePanel: nil))
+        let gap = pointFromEdge(style.margin / 2)
+        assert(style.shouldReveal(at: gap, in: screen, visiblePanel: panel))
+        assert(!style.shouldReveal(at: NSPoint(x: screen.midX, y: screen.midY),
+                                   in: screen, visiblePanel: panel))
+
+        for point in [nil, tilePoint] {
+            let crowded = style.layout(in: screen, count: 64, pointer: point)
+            assert(screen.contains(crowded.frame), "panel escaped display on \(edge)")
+            let bounds = NSRect(origin: .zero, size: crowded.frame.size)
+            let frames = crowded.tiles
+            assert(frames.allSatisfy { !$0.isEmpty && bounds.contains($0) })
+            for (a, b) in zip(frames, frames.dropFirst()) {
+                assert(!a.intersects(b), "compressed tiles overlap on \(edge)")
+            }
+        }
+
+        let small = NSRect(x: 0, y: 0, width: 480, height: 480)
+        let oversized = DockStyle(tile: 128, large: 512, magnify: true, edge: edge)
+        let single = oversized.layout(in: small, count: 1, pointer: NSPoint(x: 240, y: 240))
+        assert(small.contains(single.frame), "magnification exceeded the display depth")
+
+        // Exercise both near-full and compressed strips away from the midpoint.
+        for count in [18, 64] {
+            let resting = native.layout(in: screen, count: count)
+            for (index, tile) in resting.tiles.enumerated() {
+                let point = NSPoint(x: resting.frame.minX + tile.midX,
+                                    y: resting.frame.minY + tile.midY)
+                let zoom = native.layout(in: screen, count: count, pointer: point)
+                assert(screen.contains(zoom.frame))
+                assert(zoom.tiles[index].offsetBy(dx: zoom.frame.minX, dy: zoom.frame.minY)
+                    .contains(point), "magnification changed the target on \(edge) at \(index)")
+            }
+        }
     }
-    print("layout ok (bottom/left/right, magnified + resting)")
+    print("layout and auto-hide ok (bottom/left/right, magnified + resting + crowded)")
 
     // Reservation geometry: every fixed edge must leave the resting panel
     // footprint outside the area available to application windows.

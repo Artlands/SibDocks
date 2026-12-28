@@ -10,14 +10,42 @@ BUILD_NUMBER=${BUILD_NUMBER:-1}
 BUNDLE_IDENTIFIER=${BUNDLE_IDENTIFIER:-com.artlands.sibdocks}
 APP=${APP_PATH:-SibDocks.app}
 SIGNING_IDENTITY=${SIGNING_IDENTITY:--}
-RESET_TCC=${RESET_TCC:-1}
+if [ "$SIGNING_IDENTITY" = "-" ]; then
+  RESET_TCC=${RESET_TCC:-1}
+else
+  RESET_TCC=${RESET_TCC:-0}
+fi
 
-swift Scripts/render_menu_icon.swift Assets/AppIcon.icns
+case "$APP" in
+  *.app) ;;
+  *) echo "APP_PATH must name an app bundle: $APP" >&2; exit 2 ;;
+esac
+if [ -L "$APP" ] || { [ -e "$APP" ] && [ ! -f "$APP/Contents/MacOS/SibDocks" ]; }; then
+  echo "refusing to replace an unrelated bundle: $APP" >&2
+  exit 2
+fi
+
 swift build -c release
-rm -rf "$APP"
+# Keep the previous bundle in place until the new one passes signing and
+# verification. Stage beside it so the final moves stay on one volume.
+DESTINATION=$APP
+PARENT=$(dirname -- "$DESTINATION")
+mkdir -p "$PARENT"
+STAGE=$(mktemp -d "$PARENT/.sibdocks.XXXXXX")
+cleanup_build() {
+  if [ -d "$STAGE/previous.app" ] && [ ! -e "$DESTINATION" ]; then
+    mv -- "$STAGE/previous.app" "$DESTINATION" || {
+      echo "could not restore previous app from $STAGE/previous.app" >&2
+      return 1
+    }
+  fi
+  rm -rf -- "$STAGE"
+}
+trap cleanup_build EXIT
+APP="$STAGE/SibDocks.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/SibDocks "$APP/Contents/MacOS/"
-cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+swift Scripts/render_app_icon.swift "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,12 +74,17 @@ else
 fi
 codesign --verify --deep --strict "$APP"
 
+if [ -e "$DESTINATION" ]; then
+  mv -- "$DESTINATION" "$STAGE/previous.app"
+fi
+mv -- "$APP" "$DESTINATION"
+
 if [ "$RESET_TCC" = "1" ]; then
   # Ad-hoc signing ties the Accessibility grant to the binary's cdhash, so
   # every local rebuild invalidates it. Clear the stale entry so the next
   # launch asks again instead of quitting silently.
   tccutil reset Accessibility "$BUNDLE_IDENTIFIER" >/dev/null 2>&1 || true
-  echo "built $APP -- re-approve it in System Settings > Privacy & Security > Accessibility"
+  echo "built $DESTINATION -- re-approve it in System Settings > Privacy & Security > Accessibility"
 else
-  echo "built $APP ($VERSION/$BUILD_NUMBER)"
+  echo "built $DESTINATION ($VERSION/$BUILD_NUMBER)"
 fi

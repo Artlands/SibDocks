@@ -4,10 +4,12 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
+. ./Scripts/release-common.sh
 
 VERSION=${1:-${VERSION:-$(sed -n '1p' VERSION)}}
+validate_version "$VERSION"
 ZIP_PATH=${2:-dist/SibDocks-$VERSION.zip}
-SHA256=$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')
+SHA256=$(archive_sha256 "$ZIP_PATH")
 
 mkdir -p Casks
 cat > Casks/sibdocks.rb <<RUBY
