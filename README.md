@@ -20,26 +20,37 @@ display it left. A strip appears as soon as that display has a window.
 
 ## Get started
 
-You’ll need **macOS 26 or later**, **Swift 6.2 or later**, and at least two
-displays to see an extra strip. The Xcode Command Line Tools include Swift.
+SibDocks runs on Apple silicon and Intel Macs with **macOS 26 or later**.
+Connect a second display to see an extra strip.
 
-1. [Download and unzip the source](https://github.com/Artlands/sibdocks/archive/refs/heads/main.zip)
-   or clone this repository. In Terminal, open the project directory and run
-   these commands.
-
-   ```sh
-   ./build.sh
-   open SibDocks.app
-   ```
-
-2. Enable **SibDocks** in **System Settings → Privacy & Security → Accessibility**.
+1. [Download SibDocks v0.1.1](https://github.com/Artlands/sibdocks/releases/download/v0.1.1/SibDocks-0.1.1.zip)
+   and unzip it. If you’re upgrading, quit the running copy first.
+2. Move **SibDocks.app** to Applications and open it.
+3. Enable **SibDocks** in **System Settings → Privacy & Security → Accessibility**.
    SibDocks uses this permission to find, raise, and restore windows.
-3. Open a window on a display without the system Dock. Click its tile to
+4. Open a window on a display without the system Dock. Click its tile to
    bring that window forward.
+
+The [release page](https://github.com/Artlands/sibdocks/releases/latest)
+includes the SHA-256 checksum and release notes.
+
+<details>
+<summary>Build from source with Swift 6.2 or later</summary>
+
+[Download and unzip the source](https://github.com/Artlands/sibdocks/archive/refs/heads/main.zip)
+or clone this repository. In Terminal, open the project directory and run
+these commands.
+
+```sh
+./build.sh
+open SibDocks.app
+```
 
 > **Rebuilding locally?** The default ad-hoc build resets SibDocks’ Accessibility
 > permission. Use `RESET_TCC=0 ./build.sh` to skip the reset. macOS may still
 > ask you to approve the new build.
+
+</details>
 
 ## Using SibDocks
 
